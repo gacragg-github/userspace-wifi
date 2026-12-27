@@ -215,6 +215,19 @@ struct uwifi_dev *uwifi_open(size_t index, unsigned int timeout_ms) {
     if (uwifi_find(&arr, &n, &probe, kc_usb_find_devices) < 0)
         return NULL;
 
+#ifdef __CYGWIN__
+    /* UsbDk hands a released device back to Windows, which re-enumerates it; an open
+     * straight after another session can run before the adapter is back. Wait for it. */
+    for (unsigned int waited = 0; index >= n && waited < 5000; waited += 250) {
+        free(arr);
+        kc_usb_free_probe(probe);
+        probe = NULL;
+        msleep(250);
+        if (uwifi_find(&arr, &n, &probe, kc_usb_find_devices) < 0)
+            return NULL;
+    }
+#endif
+
     if (index >= n) {
         pr_err("no supported adapter at index %zu (%zu found)\n", index, n);
         free(arr);
