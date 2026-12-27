@@ -30,6 +30,37 @@ compressed linux-firmware.
     make
     sudo make install       # uwifi to $(PREFIX)/bin, firmware to $(PREFIX)/share/uwifi/firmware
 
+### Windows
+
+uwifi builds unmodified with MSYS2's `msys` environment (Cygwin-based). Use that, not
+UCRT64/MinGW: the kernel code assumes `long` is pointer-sized, which holds in Cygwin (LP64) but
+not in native Windows (LLP64). MSYS2 has no libusb package for `msys`, so build it first:
+
+    # in an "MSYS2 MSYS" shell
+    pacman -S --needed make gcc pkgconf
+    curl -LO https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
+    tar xjf libusb-1.0.30.tar.bz2 && cd libusb-1.0.30
+    ./configure --prefix=/opt/libusb --disable-udev && make && make install && cd ..
+    PKG_CONFIG_PATH=/opt/libusb/lib/pkgconfig make
+
+To run `uwifi.exe` outside MSYS2, put `msys-2.0.dll`, `msys-gcc_s-seh-1.dll` (from
+`/usr/bin`) and `cygusb-1.0.dll` (from `/opt/libusb/bin`) beside it, and pass the firmware
+directory with `-F`.
+
+Each adapter's Wi-Fi interface has to be bound to WinUSB once, for example with
+[Zadig](https://zadig.akeo.ie) (List All Devices, pick the Wi-Fi interface of a composite
+adapter, WinUSB, Replace Driver). That needs administrator rights.
+
+Also install [UsbDk](https://github.com/daynix/UsbDk/releases). uwifi uses it automatically
+when present (`UWIFI_WINUSB=1` turns that off). WinUSB alone rejects vendor requests to a
+reserved recipient, which MediaTek chips use for some registers, and can't reset the device.
+uwifi works around the register access, but without UsbDk the MT7921/MT7925 Wi-Fi subsystem
+reset still fails, so an adapter opens only once per plug-in. `UWIFI_USB_DEBUG=1` prints the
+backend in use and any failed control transfer.
+
+Tested on Windows 11 with an MT7921AU (ALFA AWUS036AXML): firmware load, `info`, and monitor
+capture on 2.4, 5 and 6GHz up to 80MHz, with repeated open and close.
+
 ## Usage
 
     ./uwifi list

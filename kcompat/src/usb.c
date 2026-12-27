@@ -87,6 +87,10 @@ static void *kc_usb_event_thread(void *arg) {
     return NULL;
 }
 
+#ifdef __CYGWIN__
+static bool kc_usb_usbdk;
+#endif
+
 int kc_usb_init(void) {
     int r;
 
@@ -98,6 +102,16 @@ int kc_usb_init(void) {
 
     if ((r = libusb_init(&kc_usb_ctx)) < 0)
         return kc_usb_errno(r);
+
+#ifdef __CYGWIN__
+    /* UsbDk passes vendor requests and device resets through unchanged; WinUSB doesn't.
+     * Use it when installed unless UWIFI_WINUSB is set. */
+    if (getenv("UWIFI_WINUSB") == NULL &&
+            libusb_set_option(kc_usb_ctx, LIBUSB_OPTION_USE_USBDK) == LIBUSB_SUCCESS)
+        kc_usb_usbdk = true;
+    if (getenv("UWIFI_USB_DEBUG"))
+        fprintf(stderr, "usb: Windows backend %s\n", kc_usb_usbdk ? "UsbDk" : "WinUSB");
+#endif
 
     __atomic_store_n(&kc_usb_running, true, __ATOMIC_RELEASE);
     if (pthread_create(&kc_usb_thread, NULL, kc_usb_event_thread, NULL) != 0) {
@@ -678,8 +692,24 @@ int usb_control_msg(struct usb_device *dev, unsigned int pipe, u8 request, u8 re
     if (dev->kc_gone)
         return -ENODEV;
 
+#ifdef __CYGWIN__
+    /* WinUSB (not UsbDk) rejects vendor requests to a reserved recipient such as MediaTek's
+     * UHW (0x1e). Some of those registers are also mapped for the ordinary vendor register
+     * requests, so send UHW reads and writes as READ_EXT / WRITE_EXT on recipient 0x1f. The
+     * MT792x WFSYS reset register isn't, so without UsbDk that reset still times out. */
+    if (!kc_usb_usbdk && (requesttype & 0x7f) == (LIBUSB_REQUEST_TYPE_VENDOR | 0x1e) &&
+            (request == 0x01 || request == 0x02)) {
+        requesttype |= 0x1f;
+        request = request == 0x01 ? 0x63 : 0x66;
+    }
+#endif
+
     r = libusb_control_transfer(dev->kc_handle, requesttype, request, value, index, data, size,
             (unsigned int) timeout);
+
+    if (r < 0 && getenv("UWIFI_USB_DEBUG"))
+        fprintf(stderr, "usb: control type=%02x req=%02x val=%04x idx=%04x len=%u: %s\n",
+                requesttype, request, value, index, size, libusb_error_name(r));
 
     if (r == LIBUSB_ERROR_NO_DEVICE)
         kc_usb_mark_gone(dev);
