@@ -206,21 +206,11 @@ int uwifi_list(struct uwifi_dev_info **list, size_t *n) {
     return 0;
 }
 
-struct uwifi_dev *uwifi_open(size_t index, unsigned int timeout_ms) {
-    struct kc_usb_probe_entry **arr, *probe = NULL;
+/* Opens arr[index] and takes ownership of arr and probe */
+static struct uwifi_dev *uwifi_open_entry(struct kc_usb_probe_entry **arr, struct kc_usb_probe_entry *probe,
+        size_t index, unsigned int timeout_ms) {
     struct uwifi_dev *dev;
-    size_t n;
     int r;
-
-    if (uwifi_find(&arr, &n, &probe, kc_usb_find_devices) < 0)
-        return NULL;
-
-    if (index >= n) {
-        pr_err("no supported adapter at index %zu (%zu found)\n", index, n);
-        free(arr);
-        kc_usb_free_probe(probe);
-        return NULL;
-    }
 
     if ((dev = calloc(1, sizeof(*dev))) == NULL) {
         free(arr);
@@ -251,6 +241,89 @@ struct uwifi_dev *uwifi_open(size_t index, unsigned int timeout_ms) {
     flush_workqueue(system_wq);
 
     return dev;
+}
+
+#ifdef __CYGWIN__
+/* UsbDk hands a released device back to Windows, which re-enumerates it, so an open
+ * straight after another session can run before the adapter is back */
+#define UWIFI_REAPPEAR_MS 5000
+#else
+#define UWIFI_REAPPEAR_MS 0
+#endif
+
+struct uwifi_dev *uwifi_open(size_t index, unsigned int timeout_ms) {
+    struct kc_usb_probe_entry **arr, *probe = NULL;
+    size_t n;
+
+    if (uwifi_find(&arr, &n, &probe, kc_usb_find_devices) < 0)
+        return NULL;
+
+    for (unsigned int waited = 0; index >= n && waited < UWIFI_REAPPEAR_MS; waited += 250) {
+        free(arr);
+        kc_usb_free_probe(probe);
+        probe = NULL;
+        msleep(250);
+        if (uwifi_find(&arr, &n, &probe, kc_usb_find_devices) < 0)
+            return NULL;
+    }
+
+    if (index >= n) {
+        pr_err("no supported adapter at index %zu (%zu found)\n", index, n);
+        free(arr);
+        kc_usb_free_probe(probe);
+        return NULL;
+    }
+
+    return uwifi_open_entry(arr, probe, index, timeout_ms);
+}
+
+/* Index of the adapter whose interface name or USB path is spec, or -1 */
+static ssize_t uwifi_match(struct kc_usb_probe_entry **arr, size_t n, const char *spec) {
+    struct uwifi_dev_info info;
+
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(arr[i]->path, spec) == 0)
+            return (ssize_t) i;
+        uwifi_fill_info(arr, i, &info);
+        if (strcmp(info.ifname, spec) == 0)
+            return (ssize_t) i;
+    }
+
+    return -1;
+}
+
+struct uwifi_dev *uwifi_open_spec(const char *spec, unsigned int timeout_ms) {
+    struct kc_usb_probe_entry **arr, *probe = NULL;
+    size_t n;
+    ssize_t i;
+    char *end;
+    unsigned long index = strtoul(spec, &end, 10);
+
+    if (*spec != '\0' && *end == '\0')
+        return uwifi_open((size_t) index, timeout_ms);
+
+    if (uwifi_find(&arr, &n, &probe, kc_usb_find_devices) < 0)
+        return NULL;
+
+    /* Match within each enumeration: positions shift while another adapter re-enumerates */
+    for (unsigned int waited = 0; (i = uwifi_match(arr, n, spec)) < 0 && waited < UWIFI_REAPPEAR_MS;
+            waited += 250) {
+        free(arr);
+        kc_usb_free_probe(probe);
+        probe = NULL;
+        msleep(250);
+        if (uwifi_find(&arr, &n, &probe, kc_usb_find_devices) < 0)
+            return NULL;
+    }
+
+    if (i < 0) {
+        pr_err("no supported adapter with interface name or USB path %s\n", spec);
+        free(arr);
+        kc_usb_free_probe(probe);
+        return NULL;
+    }
+
+    return uwifi_open_entry(arr, probe, (size_t) i, timeout_ms);
 }
 
 int uwifi_list_unconfigured(struct uwifi_dev_info **list, size_t *n) {

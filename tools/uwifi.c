@@ -20,6 +20,7 @@
  * while hopping channels, with packet counts and a pcap, and inject frames. */
 
 #include <getopt.h>
+#include <unistd.h>
 #include <signal.h>
 
 #include "common/pcap.h"
@@ -97,7 +98,7 @@ static void usage(const char *argv0) {
             "  hwsim                 run the adapter as a Linux Wi-Fi device through mac80211_hwsim\n"
 #endif
             "Options:\n"
-            "  -d, --device N        adapter index from 'list' (default 0)\n"
+            "  -d, --device DEV      adapter from 'list': index, interface name or USB path (default 0)\n"
             "  -F, --fw-dir DIR      firmware directory (searched first)\n"
             "      --firmware NAME   mm8108: firmware file to load instead of the chip's own\n"
             "      --boardfile NAME  mm8108: board config file to load instead of the board type's\n"
@@ -606,7 +607,7 @@ int main(int argc, char *argv[]) {
     unsigned int bands = (1u << NL80211_BAND_2GHZ) | (1u << NL80211_BAND_5GHZ) | (1u << NL80211_BAND_6GHZ);
     unsigned int widths = 1u << NL80211_CHAN_WIDTH_20;
     unsigned long dwell_ms = DEFAULT_DWELL_MS, duration_s = 0;
-    size_t index = 0;
+    const char *device = "0";
     bool probe = false;
     int verbose = 0, opt, ret = 1;
     bool usb3 = false;
@@ -615,7 +616,7 @@ int main(int argc, char *argv[]) {
 
     while ((opt = getopt_long(argc, argv, "d:F:pc:b:W:t:T:w:C:vn:i:a:R:r:N:h", longopts, NULL)) != -1) {
         switch (opt) {
-            case 'd': index = strtoul(optarg, NULL, 10); break;
+            case 'd': device = optarg; break;
             case 'F': fw_dir = optarg; break;
             case 'p': probe = true; break;
             case 'c': channels = optarg; break;
@@ -655,10 +656,30 @@ int main(int argc, char *argv[]) {
     out = (pcap_path && strcmp(pcap_path, "-") == 0) ? stderr : stdout;
     /* A closed pipe ends the capture instead of killing the process */
     signal(SIGPIPE, SIG_IGN);
-    const char *fw_paths[] = { fw_dir, "firmware", FIRMWAREDIR, "/usr/local/share/kismet/firmware",
-        "/usr/share/kismet/firmware" };
-    const char *const *paths = fw_dir ? fw_paths : fw_paths + 1;
-    size_t n_paths = fw_dir ? ARRAY_SIZE(fw_paths) : ARRAY_SIZE(fw_paths) - 1;
+    const char *fw_paths[6];
+    const char *const *paths = fw_paths;
+    size_t n_paths = 0;
+
+    if (fw_dir)
+        fw_paths[n_paths++] = fw_dir;
+    fw_paths[n_paths++] = "firmware";
+#ifdef __CYGWIN__
+    /* A Windows install keeps its firmware beside uwifi.exe */
+    static char exe_fw[4096];
+    ssize_t len = readlink("/proc/self/exe", exe_fw, sizeof(exe_fw) - sizeof("/firmware"));
+    char *slash;
+
+    if (len > 0) {
+        exe_fw[len] = '\0';
+        if ((slash = strrchr(exe_fw, '/')) != NULL) {
+            strcpy(slash, "/firmware");
+            fw_paths[n_paths++] = exe_fw;
+        }
+    }
+#endif
+    fw_paths[n_paths++] = FIRMWAREDIR;
+    fw_paths[n_paths++] = "/usr/local/share/kismet/firmware";
+    fw_paths[n_paths++] = "/usr/share/kismet/firmware";
 
     if ((fw_name && !firmware_name_valid(fw_name)) || (bcf_name && !firmware_name_valid(bcf_name))) {
         fprintf(stderr, "--firmware and --boardfile take a file name in the firmware directories, "
@@ -692,9 +713,9 @@ int main(int argc, char *argv[]) {
     signal(SIGINT, handle_signal);
     signal(SIGTERM, handle_signal);
 
-    fprintf(out, "Opening adapter %zu and loading firmware...\n", index);
-    if ((dev = uwifi_open(index, OPEN_TIMEOUT_MS)) == NULL) {
-        fprintf(stderr, "could not open adapter %zu\n", index);
+    fprintf(out, "Opening adapter %s and loading firmware...\n", device);
+    if ((dev = uwifi_open_spec(device, OPEN_TIMEOUT_MS)) == NULL) {
+        fprintf(stderr, "could not open adapter %s\n", device);
         note_installers();
         return 1;
     }

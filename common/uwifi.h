@@ -83,6 +83,10 @@ struct uwifi_dev *uwifi_open(size_t index, unsigned int timeout_ms);
 /* Finds an adapter by synthetic interface name; returns its index or -ENODEV */
 int uwifi_find_ifname(const char *ifname, struct uwifi_dev_info *info);
 struct uwifi_dev *uwifi_open_ifname(const char *ifname, unsigned int timeout_ms);
+/* Opens an adapter given as an index, interface name or USB path from 'list'. A name or
+ * path is matched within one enumeration, so it can't land on another adapter while one
+ * re-enumerates. */
+struct uwifi_dev *uwifi_open_spec(const char *spec, unsigned int timeout_ms);
 void uwifi_close(struct uwifi_dev *dev);
 
 struct ieee80211_hw *uwifi_hw(struct uwifi_dev *dev);

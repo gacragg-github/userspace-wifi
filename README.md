@@ -30,6 +30,138 @@ compressed linux-firmware.
     make
     sudo make install       # uwifi to $(PREFIX)/bin, firmware to $(PREFIX)/share/uwifi/firmware
 
+### Windows
+
+uwifi builds unmodified with MSYS2's `msys` environment, which is Cygwin-based. Use that
+environment, not UCRT64/MinGW: the kernel code assumes `long` is pointer-sized, which holds in
+Cygwin (LP64) but not in native Windows (LLP64), and a MinGW build fails to compile.
+
+Tested on two Windows 11 PCs with three adapters: MT7921AU (ALFA AWUS036AXML, 0e8d:7961),
+MT7925AU (0846:9072) and MT7612U (0e8d:7612). Firmware load, `info`, monitor capture on 2.4,
+5 and 6GHz up to 80MHz, capture on all three at once, repeated open and close without a
+replug, and Wireshark start/stop through an extcap. Realtek and other families have not been
+tried on Windows yet.
+
+#### 1. Install MSYS2
+
+Download and run the installer from <https://www.msys2.org> (default location `C:\msys64`).
+From the Start menu open **MSYS2 MSYS** (not UCRT64, CLANG64 or MINGW64; the prompt shows
+`MSYS` in magenta). Update it, and if it asks to close the window, reopen **MSYS2 MSYS** and
+run the update again:
+
+    pacman -Syu
+
+Then install the build tools:
+
+    pacman -S --needed git make gcc pkgconf
+
+#### 2. Build libusb
+
+MSYS2 has no libusb package for the `msys` environment, so build libusb's own Windows
+backend from source into `/opt/libusb`:
+
+    cd ~
+    curl -LO https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
+    tar xjf libusb-1.0.30.tar.bz2
+    cd libusb-1.0.30
+    ./configure --prefix=/opt/libusb --disable-udev
+    make
+    make install
+
+#### 3. Build uwifi
+
+    cd ~
+    git clone https://github.com/gacragg-github/userspace-wifi.git
+    cd userspace-wifi
+    PKG_CONFIG_PATH=/opt/libusb/lib/pkgconfig make uwifi
+
+#### 4. Install uwifi
+
+`uwifi.exe` needs three DLLs beside it to run outside MSYS2, and the firmware directory.
+Some firmware files in the repository are symlinks, which MSYS2's git checks out as small
+text files naming the target, so the loop below copies the targets over them. This copies
+everything to `%LOCALAPPDATA%\Programs\uwifi`, the location the Wireshark extcap expects:
+
+    DEST="$(cygpath -F 28)/Programs/uwifi"     # %LOCALAPPDATA%\Programs\uwifi
+    mkdir -p "$DEST"
+    cp uwifi.exe /usr/bin/msys-2.0.dll /usr/bin/msys-gcc_s-seh-1.dll /opt/libusb/bin/cygusb-1.0.dll "$DEST/"
+    rm -rf "$DEST/firmware"
+    cp -r firmware "$DEST/firmware"
+    git ls-files -s firmware | awk '$1 == "120000" {print $4}' | while read -r link; do
+        cp "$(dirname "$link")/$(git cat-file -p HEAD:"$link")" "$DEST/$link"
+    done
+    find "$DEST/firmware" -type f -size -200c     # prints nothing when every link was resolved
+    ls "$DEST"
+
+Plug in the adapter and check that the build lists it. This works before any driver change:
+
+    PATH=/opt/libusb/bin:$PATH ./uwifi.exe list
+
+Run the installed copy in `$DEST` from PowerShell or cmd (step 6), not from the MSYS2 shell:
+it carries its own `msys-2.0.dll`, and inside an MSYS2 shell the two runtimes conflict and
+it exits silently.
+
+#### 5. Drivers (administrator, once)
+
+Both steps need administrator rights. Windows remembers them per adapter model.
+
+- **WinUSB.** libusb can open an adapter only when its Wi-Fi interface is bound to WinUSB.
+  Download [Zadig](https://zadig.akeo.ie), run it as administrator, tick
+  **Options > List All Devices**, and pick the adapter in the dropdown. Check the **USB ID**
+  boxes under it: they must show your adapter's vendor and product ID (from `uwifi list`).
+  A combined Wi-Fi + Bluetooth adapter is a composite device with a third box, the
+  interface number; pick the Wi-Fi interface (for the AWUS036AXML `0E8D 7961 03`, not
+  `00`, which is Bluetooth). Choose **WinUSB** on the right of the arrow and click
+  **Replace Driver**. Programs that used the old driver (CommView, for example) no longer see
+  that adapter. To undo it, uninstall the device in Device Manager (tick "delete the driver"
+  if offered) and replug.
+- **UsbDk.** Install `UsbDk_1.0.22_x64.msi` from <https://github.com/daynix/UsbDk/releases>.
+  USB devices may disconnect briefly during the install; reboot if asked. uwifi uses UsbDk
+  automatically. WinUSB alone rejects vendor requests to a reserved recipient, which
+  MediaTek chips use for some registers, and can't reset the device. uwifi works around the
+  register access, but without UsbDk the MT7921/MT7925 Wi-Fi subsystem reset still fails, so
+  an adapter opens only once per plug-in. `UWIFI_WINUSB=1` makes uwifi skip UsbDk.
+
+After both, **unplug and replug the adapter**.
+
+#### 6. Check it
+
+Run these from **PowerShell** (or cmd), not from Git Bash. Git Bash has its own copy of the
+MSYS runtime, and environment variables such as `UWIFI_USB_DEBUG` don't reach `uwifi.exe`
+from it.
+
+    $uwifi = "$env:LOCALAPPDATA\Programs\uwifi"
+    $env:UWIFI_USB_DEBUG = 1
+    & "$uwifi\uwifi.exe" list
+    & "$uwifi\uwifi.exe" -F "$uwifi\firmware" -C US info -d 0
+    & "$uwifi\uwifi.exe" -F "$uwifi\firmware" -C US capture -d 0 -c 6 -T 10 -w test.pcap
+    & "$uwifi\uwifi.exe" -F "$uwifi\firmware" -C US capture -d 0 -c 6 -T 10 -w test2.pcap
+
+`-F` is optional on Windows: uwifi also looks in the `firmware` folder beside `uwifi.exe`.
+`list` should print `usb: Windows backend UsbDk`. `info` lists the bands, channels and
+widths. Both captures should report frames and exit by themselves after 10 seconds; the
+second one shows that the adapter reopens without a replug. Use `-T` (or Ctrl+C) to stop a
+capture: killing `uwifi.exe` skips the adapter shutdown, and the next open may then need a
+replug.
+
+With several adapters, select one by USB path (`-d 35-1`) or interface name
+(`-d mt7925-0`) from `list` rather than by index. Releasing an adapter makes Windows
+re-enumerate it, and while it is away the other adapters' indexes shift down. A path or name
+is matched against each enumeration, and uwifi waits up to 5 seconds for that adapter.
+
+#### Troubleshooting
+
+`UWIFI_USB_DEBUG=1` prints the USB backend in use and every failed control transfer.
+
+| Symptom | Cause and fix |
+|---|---|
+| `mt7921u probe failed: -2` (or another driver name) | The Wi-Fi interface isn't bound to WinUSB. Redo the Zadig step on the right interface. |
+| `usb: Windows backend WinUSB` | UsbDk isn't installed, or failed to load. Install it, reboot, replug. |
+| `probe failed: -5`, `vendor request ... timed out`, `could not reclaim interface ... Access denied` | The chip was left running by an earlier session. Replug. If it happens on every second open, UsbDk isn't in use. |
+| `uwifi.exe` prints nothing and exits (code 127) | It was started from an MSYS2 or Git Bash shell, whose runtime conflicts with the bundled `msys-2.0.dll`. Run it from PowerShell or cmd. |
+| `No supported USB Wi-Fi adapters found` | Not plugged in, or not a supported USB ID. Check Device Manager. |
+| `failed to load firmware` or `firmware ... not found` | Run with `-F` pointing at the installed `firmware` directory. If a file is only a few bytes (`find "$DEST/firmware" -type f -size -200c` lists it), it is an unresolved symlink: redo step 4. |
+
 ## Usage
 
     ./uwifi list
