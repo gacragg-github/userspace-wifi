@@ -136,6 +136,11 @@ second one shows that the adapter reopens without a replug. Use `-T` (or Ctrl+C)
 capture: killing `uwifi.exe` skips the adapter shutdown, and the next open may then need a
 replug.
 
+With several adapters, select one by USB path (`-d 35-1`) or interface name
+(`-d mt7925-0`) from `list` rather than by index. Releasing an adapter makes Windows
+re-enumerate it, and while it is away the other adapters' indexes shift down. A path or name
+is matched against each enumeration, and uwifi waits up to 5 seconds for that adapter.
+
 #### Troubleshooting
 
 `UWIFI_USB_DEBUG=1` prints the USB backend in use and every failed control transfer.
