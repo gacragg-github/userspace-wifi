@@ -75,15 +75,20 @@ backend from source into `/opt/libusb`:
 
 #### 4. Install uwifi
 
-`uwifi.exe` needs three DLLs beside it to run outside MSYS2, and the firmware directory
-(copied with `-L`, because some firmware files in the repository are symlinks). This copies
+`uwifi.exe` needs three DLLs beside it to run outside MSYS2, and the firmware directory.
+Some firmware files in the repository are symlinks, which MSYS2's git checks out as small
+text files naming the target, so the loop below copies the targets over them. This copies
 everything to `%LOCALAPPDATA%\Programs\uwifi`, the location the Wireshark extcap expects:
 
     DEST="$(cygpath -F 28)/Programs/uwifi"     # %LOCALAPPDATA%\Programs\uwifi
     mkdir -p "$DEST"
     cp uwifi.exe /usr/bin/msys-2.0.dll /usr/bin/msys-gcc_s-seh-1.dll /opt/libusb/bin/cygusb-1.0.dll "$DEST/"
     rm -rf "$DEST/firmware"
-    cp -rL firmware "$DEST/firmware"
+    cp -r firmware "$DEST/firmware"
+    git ls-files -s firmware | awk '$1 == "120000" {print $4}' | while read -r link; do
+        cp "$(dirname "$link")/$(git cat-file -p HEAD:"$link")" "$DEST/$link"
+    done
+    find "$DEST/firmware" -type f -size -200c     # prints nothing when every link was resolved
     ls "$DEST"
 
 Plug in the adapter and check that the build lists it. This works before any driver change:
@@ -130,6 +135,7 @@ from it.
     & "$uwifi\uwifi.exe" -F "$uwifi\firmware" -C US capture -d 0 -c 6 -T 10 -w test.pcap
     & "$uwifi\uwifi.exe" -F "$uwifi\firmware" -C US capture -d 0 -c 6 -T 10 -w test2.pcap
 
+`-F` is optional on Windows: uwifi also looks in the `firmware` folder beside `uwifi.exe`.
 `list` should print `usb: Windows backend UsbDk`. `info` lists the bands, channels and
 widths. Both captures should report frames and exit by themselves after 10 seconds; the
 second one shows that the adapter reopens without a replug. Use `-T` (or Ctrl+C) to stop a
@@ -152,7 +158,7 @@ is matched against each enumeration, and uwifi waits up to 5 seconds for that ad
 | `probe failed: -5`, `vendor request ... timed out`, `could not reclaim interface ... Access denied` | The chip was left running by an earlier session. Replug. If it happens on every second open, UsbDk isn't in use. |
 | `uwifi.exe` prints nothing and exits (code 127) | It was started from an MSYS2 or Git Bash shell, whose runtime conflicts with the bundled `msys-2.0.dll`. Run it from PowerShell or cmd. |
 | `No supported USB Wi-Fi adapters found` | Not plugged in, or not a supported USB ID. Check Device Manager. |
-| `firmware ... not found` | `-F` doesn't point at the copied `firmware` directory, or it was copied without `-L`. |
+| `failed to load firmware` or `firmware ... not found` | Run with `-F` pointing at the installed `firmware` directory. If a file is only a few bytes (`find "$DEST/firmware" -type f -size -200c` lists it), it is an unresolved symlink: redo step 4. |
 
 ## Usage
 

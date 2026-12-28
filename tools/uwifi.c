@@ -20,6 +20,7 @@
  * while hopping channels, with packet counts and a pcap, and inject frames. */
 
 #include <getopt.h>
+#include <unistd.h>
 #include <signal.h>
 
 #include "common/pcap.h"
@@ -655,10 +656,30 @@ int main(int argc, char *argv[]) {
     out = (pcap_path && strcmp(pcap_path, "-") == 0) ? stderr : stdout;
     /* A closed pipe ends the capture instead of killing the process */
     signal(SIGPIPE, SIG_IGN);
-    const char *fw_paths[] = { fw_dir, "firmware", FIRMWAREDIR, "/usr/local/share/kismet/firmware",
-        "/usr/share/kismet/firmware" };
-    const char *const *paths = fw_dir ? fw_paths : fw_paths + 1;
-    size_t n_paths = fw_dir ? ARRAY_SIZE(fw_paths) : ARRAY_SIZE(fw_paths) - 1;
+    const char *fw_paths[6];
+    const char *const *paths = fw_paths;
+    size_t n_paths = 0;
+
+    if (fw_dir)
+        fw_paths[n_paths++] = fw_dir;
+    fw_paths[n_paths++] = "firmware";
+#ifdef __CYGWIN__
+    /* A Windows install keeps its firmware beside uwifi.exe */
+    static char exe_fw[4096];
+    ssize_t len = readlink("/proc/self/exe", exe_fw, sizeof(exe_fw) - sizeof("/firmware"));
+    char *slash;
+
+    if (len > 0) {
+        exe_fw[len] = '\0';
+        if ((slash = strrchr(exe_fw, '/')) != NULL) {
+            strcpy(slash, "/firmware");
+            fw_paths[n_paths++] = exe_fw;
+        }
+    }
+#endif
+    fw_paths[n_paths++] = FIRMWAREDIR;
+    fw_paths[n_paths++] = "/usr/local/share/kismet/firmware";
+    fw_paths[n_paths++] = "/usr/share/kismet/firmware";
 
     if ((fw_name && !firmware_name_valid(fw_name)) || (bcf_name && !firmware_name_valid(bcf_name))) {
         fprintf(stderr, "--firmware and --boardfile take a file name in the firmware directories, "
