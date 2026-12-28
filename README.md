@@ -36,9 +36,11 @@ uwifi builds unmodified with MSYS2's `msys` environment, which is Cygwin-based. 
 environment, not UCRT64/MinGW: the kernel code assumes `long` is pointer-sized, which holds in
 Cygwin (LP64) but not in native Windows (LLP64), and a MinGW build fails to compile.
 
-Tested on Windows 11 with an MT7921AU (ALFA AWUS036AXML): firmware load, `info`, and monitor
-capture on 2.4, 5 and 6GHz up to 80MHz, with repeated open and close and Wireshark start/stop
-through an extcap. Other chip families have not been tried on Windows yet.
+Tested on two Windows 11 PCs with three adapters: MT7921AU (ALFA AWUS036AXML, 0e8d:7961),
+MT7925AU (0846:9072) and MT7612U (0e8d:7612). Firmware load, `info`, monitor capture on 2.4,
+5 and 6GHz up to 80MHz, capture on all three at once, repeated open and close without a
+replug, and Wireshark start/stop through an extcap. Realtek and other families have not been
+tried on Windows yet.
 
 #### 1. Install MSYS2
 
@@ -69,7 +71,7 @@ backend from source into `/opt/libusb`:
 #### 3. Build uwifi
 
     cd ~
-    git clone -b windows-msys2 https://github.com/gacragg-github/userspace-wifi.git
+    git clone https://github.com/gacragg-github/userspace-wifi.git
     cd userspace-wifi
     PKG_CONFIG_PATH=/opt/libusb/lib/pkgconfig make uwifi
 
